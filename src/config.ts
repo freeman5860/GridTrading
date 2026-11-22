@@ -265,7 +265,7 @@ schedule:
 #   # baseURL: https://api.deepseek.com   # provider: openai 时可指向任意 OpenAI 兼容服务
 #   # 本地模型示例（不需要 apiKey）：
 #   # provider: local
-#   # model: qwen3          # 识别截图需要视觉模型，如 qwen2.5vl
+#   # model: qwen3.8:27b    # 默认；内存不够时可用更小的模型，如 qwen3:8b（识别截图需要视觉模型）
 #   # baseURL: http://127.0.0.1:11434/v1   # 默认 Ollama；LM Studio 为 :1234/v1，vLLM 为 :8000/v1
 #   emailComment: false    # true 时信号邮件附带 AI 点评
 #   review: true           # 交易信号发送提醒前由 AI 决策"执行 / 减量 / 暂缓"（默认开启，配置了 ai 才生效）

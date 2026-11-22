@@ -352,6 +352,23 @@ describe("设置向导", () => {
     expect(quotes[2].error).toBeTruthy();
   });
 
+  it("本地模型列表：读取 OpenAI 兼容的 /models；连不上时给出提示", async () => {
+    const { createServer } = await import("node:http");
+    const fake = createServer((req, res) => {
+      res.writeHead(req.url === "/v1/models" ? 200 : 404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ object: "list", data: [{ id: "qwen3.8:27b" }, { id: "gemma4:26b" }] }));
+    });
+    await new Promise<void>((r) => fake.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
+    const ok = await (await fetch(`${base}/api/setup/local-models?baseURL=${encodeURIComponent(url + "/")}`)).json();
+    expect(ok).toEqual({ ok: true, models: ["gemma4:26b", "qwen3.8:27b"] });
+    await new Promise<void>((r) => fake.close(() => r()));
+    const down = (await (await fetch(`${base}/api/setup/local-models?baseURL=${encodeURIComponent(url)}`)).json()) as { ok: boolean; error: string };
+    expect(down.ok).toBe(false);
+    expect(down.error).toContain("ollama serve");
+    expect((await fetch(`${base}/api/setup/local-models?baseURL=file:///etc/passwd`)).status).toBe(400);
+  });
+
   it("测试提醒 / AI：未配置时给出提示", async () => {
     await writeFile(configPath, "watchlist:\n  - { symbol: 510300, basePrice: 4, position: 1 }\n");
     expect(await (await post("/api/setup/test-notify", {})).json()).toEqual({ error: "还没有配置提醒渠道" });

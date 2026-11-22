@@ -66,7 +66,7 @@ export const PROVIDER_INFO: Record<
   // 本地部署的模型（Ollama / LM Studio / vLLM / llama.cpp 等 OpenAI 兼容服务），默认连接本机 Ollama
   local: {
     name: "本地模型",
-    defaultModel: "qwen3",
+    defaultModel: "qwen3.8:27b",
     baseURL: "http://127.0.0.1:11434/v1",
   },
 };
@@ -298,6 +298,9 @@ function openaiStream(cfg: AIConfig, model: string, baseURL: string) {
       {
         model,
         stream: true,
+        // 本地推理模型（Qwen3.8 等）：按任务传思考深度，提取信息用 low 可以快很多（Ollama / vLLM 支持，不支持的服务会忽略）。
+        // Qwen3.8 只有 low / medium / xhigh 三档，Ollama 不把 high 当作更深的思考，所以 high 按 medium（模型默认档）传
+        ...(cfg.provider === "local" && req.effort ? { reasoning_effort: req.effort === "high" ? "medium" : req.effort } : {}),
         ...(req.json ? { response_format: { type: "json_object" as const } } : {}),
         messages: [
           { role: "system", content: req.system },

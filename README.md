@@ -176,26 +176,28 @@ gridbot analyze -t "我持有沪深300ETF 10000 份，成本 4.8 元"
 gridbot analyze -s hk00700 --thinking     # 显示思考过程
 ```
 
-#### 本地模型（Qwen 等）
+#### 本地模型（Qwen 3.8 等）
 
-用 Ollama、LM Studio、vLLM、llama.cpp 等在本机或内网部署的模型，数据不出本地，也不产生 API 费用：
+用 Ollama、LM Studio、vLLM、llama.cpp 等在本机或内网部署的模型，数据不出本地，也不产生 API 费用。推荐 Qwen3.8-27B：支持识别截图和思考模式，Q4 量化约 18 GB，需要 24 GB 以上内存（Mac 统一内存或显存）。
 
 ```bash
-ollama pull qwen3:8b          # 文字分析
-ollama pull qwen2.5vl:7b      # 需要识别截图时用视觉模型
+ollama pull qwen3.8:27b       # 需要 Ollama 0.32.12 或更新版本
 ```
 
 ```yaml
 ai:
   provider: local
-  model: qwen3:8b
+  model: qwen3.8:27b
   # baseURL: http://127.0.0.1:11434/v1   # 默认 Ollama；LM Studio 为 :1234/v1，vLLM 为 :8000/v1
   # apiKey: ...                          # 服务需要认证时才填
 ```
 
-- 不需要 API Key；Qwen3、DeepSeek-R1 输出的 `<think>` 思考过程会单独显示。
-- 识别截图需要视觉模型（如 `qwen2.5vl`、`gemma3`），纯文字模型收到图片会提示更换。
-- 建议使用 7B/8B 及以上的模型。实测 1.7B 能跑通流程，但识别代码不稳定、解读质量一般；用户文字里写明的代码会优先于模型识别的结果。
+也可以在控制台「设置 → AI 分析」选择「本地模型」，页面会列出本机已安装的模型。
+
+- 不需要 API Key。思考过程会单独显示；gridbot 按任务传思考深度（识别截图用 low，决策用 medium），加快响应。
+- 本地模型推理较慢，定时检查中 AI 决策的超时会自动放宽。首次调用需要把模型加载到内存，约十几秒。
+- 识别截图需要视觉模型（Qwen3.8、`gemma4`、`qwen2.5vl` 等），纯文字模型收到图片会提示更换。
+- 内存不够时可以用更小的模型（如 `qwen3:8b`）。实测 1.7B 能跑通流程，但识别代码不稳定、决策质量一般；用户文字里写明的代码会优先于模型识别的结果。
 
 分工：AI 负责**识别**截图和文字里的持仓数据，**规则引擎**负责计算买卖方向和数量，AI 再负责**解读**，包括为什么这样做、是否适合做网格、有哪些风险。AI 不会改动引擎算出的数量。
 

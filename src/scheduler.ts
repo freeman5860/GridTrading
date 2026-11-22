@@ -70,7 +70,7 @@ export async function tick(config: Config, deps: TickDeps = {}): Promise<TickOut
     } catch (e) {
       markReviewError(full, describeAIError(e));
     }
-    if (client) await reviewSignals(client, full.items, AbortSignal.timeout(180_000));
+    if (client) await reviewSignals(client, full.items, AbortSignal.timeout(aiTimeout(config, 180_000)));
   }
 
   // 之前已暂缓、今天重新决策后仍然暂缓：不重复提醒（页面上可以看到最新决策）
@@ -101,6 +101,9 @@ export async function tick(config: Config, deps: TickDeps = {}): Promise<TickOut
   return { status: "checked", markets: open, result, notified, report };
 }
 
+/** 本地模型推理较慢（尤其是首次加载模型时），放宽超时 */
+const aiTimeout = (config: Config, ms: number) => (config.ai?.provider === "local" ? ms * 4 : ms);
+
 function markReviewError(result: CheckResult, error: string) {
   for (const i of result.items)
     for (const s of i.evaluation?.signals ?? []) if (!s.quiet) s.review = { decision: "error", reason: `AI 决策失败（${error}），按规则信号提醒，请自行判断`, by: "" };
@@ -120,7 +123,7 @@ export async function buildSignalEmail(config: Config, result: CheckResult, aiOv
   try {
     const client = aiOverride === undefined ? createAIClient(config.ai) : aiOverride;
     if (!client) return renderSignalEmail(result);
-    const comment = await emailComment(client, signalItems(result), AbortSignal.timeout(120_000));
+    const comment = await emailComment(client, signalItems(result), AbortSignal.timeout(aiTimeout(config, 120_000)));
     return renderSignalEmail(result, { comment, commentBy: `${PROVIDER_INFO[client.provider].name} · ${client.model}` });
   } catch (e) {
     return renderSignalEmail(result, { comment: `（AI 点评生成失败：${describeAIError(e)}）` });

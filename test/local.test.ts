@@ -32,9 +32,9 @@ describe("<think> 标签拆分", () => {
 });
 
 describe("本地模型", () => {
-  it("不需要 API Key，默认连接 Ollama 和 qwen3", () => {
+  it("不需要 API Key，默认连接 Ollama 和 qwen3.8:27b", () => {
     const c = createAIClient({ provider: "local" });
-    expect(c.model).toBe("qwen3");
+    expect(c.model).toBe("qwen3.8:27b");
     expect(() => createAIClient({ provider: "openai" })).toThrow(/API Key/);
   });
 
@@ -86,6 +86,18 @@ describe("本地模型", () => {
       baseURL = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
     });
     afterAll(() => new Promise<void>((r) => server.close(() => r())));
+
+    it("本地模型按任务传思考深度；云端 OpenAI 兼容服务不传", async () => {
+      const drain = async (c: ReturnType<typeof createAIClient>) => {
+        for await (const _ of c.stream({ system: "s", prompt: "p", effort: "low" })) void _;
+      };
+      await drain(createAIClient({ provider: "local", baseURL, model: "qwen3.8:27b" }));
+      expect(requests.at(-1)!.body).toMatchObject({ model: "qwen3.8:27b", reasoning_effort: "low" });
+      for await (const _ of createAIClient({ provider: "local", baseURL }).stream({ system: "s", prompt: "p", effort: "high" })) void _;
+      expect(requests.at(-1)!.body).toMatchObject({ reasoning_effort: "medium" });
+      await drain(createAIClient({ provider: "openai", apiKey: "k", baseURL, model: "deepseek-chat" }));
+      expect(requests.at(-1)!.body).not.toHaveProperty("reasoning_effort");
+    });
 
     it("发送模型名、JSON 模式，并拆分流式输出中的思考过程", async () => {
       const c = createAIClient({ provider: "local", baseURL, model: "qwen3:8b" });

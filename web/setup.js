@@ -86,10 +86,10 @@ const AI_UI = {
   },
   local: {
     label: "本地模型",
-    desc: "Ollama / LM Studio / vLLM，如 Qwen，免费、不需要 Key",
+    desc: "Ollama / LM Studio / vLLM，如 Qwen 3.8，免费、数据不出本机",
     keyHint: "一般不需要",
     baseHint: "Ollama 默认 http://127.0.0.1:11434/v1；LM Studio 为 :1234/v1；vLLM 为 :8000/v1",
-    modelHint: "需要先下载模型，如 ollama pull qwen3；识别截图需要视觉模型，如 qwen2.5vl",
+    modelHint: "从本机已安装的模型中选择；推荐 qwen3.8:27b（ollama pull qwen3.8:27b，约 18 GB，需要 24 GB 以上内存，支持识别截图）",
   },
 };
 
@@ -664,7 +664,9 @@ function aiFields(st, loadFields, redraw) {
       hint: ui.keyHint,
       placeholder: st.provider === "local" ? "一般不需要" : undefined,
     }),
-    field("模型", input(st, "model", { placeholder: info.defaultModel }), ui.modelHint ?? `留空使用默认模型 ${info.defaultModel}`),
+    st.provider === "local"
+      ? localModelField(st, info, ui)
+      : field("模型", input(st, "model", { placeholder: info.defaultModel }), ui.modelHint ?? `留空使用默认模型 ${info.defaultModel}`),
     field("API 地址", input(st, "baseURL", { placeholder: info.baseURL }), ui.baseHint),
   ];
   const more = [];
@@ -689,6 +691,40 @@ function aiFields(st, loadFields, redraw) {
       checkbox(st, "emailComment", "提醒中附带 AI 点评（每次提醒调用一次 AI，可能产生费用）"),
     ),
   ];
+}
+
+/** 本地模型：列出本机服务上已安装的模型供选择，也可以手动填写 */
+function localModelField(st, info, ui) {
+  const listId = "local-models";
+  const el = input(st, "model", { placeholder: info.defaultModel, list: listId, autocomplete: "off" });
+  const datalist = h("datalist", { id: listId });
+  const status = h("span", { class: "hint" }, "正在读取本机模型列表…");
+  const refresh = h("button", { type: "button", class: "btn small" }, "刷新");
+  async function load() {
+    status.className = "hint";
+    status.textContent = "正在读取本机模型列表…";
+    try {
+      const r = await api(`/api/setup/local-models?baseURL=${encodeURIComponent(st.baseURL ?? "")}`);
+      if (!r.ok) {
+        status.className = "hint warn";
+        status.textContent = `⚠ ${r.error}`;
+        return;
+      }
+      datalist.replaceChildren(...r.models.map((m) => h("option", { value: m })));
+      status.className = "hint ok";
+      status.textContent = r.models.length ? `✓ 已连接，本机有 ${r.models.length} 个模型：${r.models.join("、")}（点输入框可选择）` : "已连接，但还没有下载任何模型";
+      if (!st.model && r.models.includes("qwen3.8:27b")) {
+        st.model = "qwen3.8:27b";
+        el.value = st.model;
+      }
+    } catch (e) {
+      status.className = "hint warn";
+      status.textContent = `⚠ ${e.message}`;
+    }
+  }
+  refresh.addEventListener("click", load);
+  load();
+  return h("label", { class: "field" }, h("span", { class: "field-label" }, "模型"), h("div", { class: "input-row" }, el, refresh), datalist, status, h("span", { class: "hint" }, ui.modelHint));
 }
 
 // ---------------- 完成 ----------------

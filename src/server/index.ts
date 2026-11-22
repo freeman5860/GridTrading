@@ -152,6 +152,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ServeOpti
   if (route === "POST /api/setup/ai") return saved(res, saveAI(opts.configPath, await readJson(req, 64 * 1024)));
   if (route === "POST /api/setup/test-notify") return sendJson(res, 200, await testNotify(opts.configPath));
   if (route === "POST /api/setup/test-ai") return sendJson(res, 200, await testAI(opts.configPath));
+  if (route === "GET /api/setup/local-models") return sendJson(res, 200, await localModels(url.searchParams.get("baseURL")));
 
   const m = url.pathname.match(/^\/api\/holdings\/([^/]+)(\/execute|\/reset|\/dismiss)?$/);
   if (m && method === "POST") {
@@ -414,6 +415,21 @@ async function testNotify(configPath: string) {
   };
 }
 
+/** 列出本地模型服务（Ollama / LM Studio / vLLM，OpenAI 兼容的 /models 接口）上可用的模型 */
+async function localModels(baseURL: string | null) {
+  const base = (baseURL?.trim() || PROVIDER_INFO.local.baseURL).replace(/\/+$/, "");
+  if (!/^https?:\/\/[^\s]+$/i.test(base)) throw new HttpError(400, "API 地址需要以 http:// 或 https:// 开头");
+  try {
+    const res = await fetch(`${base}/models`, { signal: AbortSignal.timeout(3_000) });
+    if (!res.ok) return { ok: false, error: `模型服务返回 HTTP ${res.status}，请检查 API 地址（通常以 /v1 结尾）` };
+    const data = (await res.json()) as { data?: { id?: unknown }[] };
+    const models = (data.data ?? []).map((m) => String(m.id ?? "")).filter(Boolean).sort();
+    return { ok: true, models };
+  } catch {
+    return { ok: false, error: `连接不上 ${base}：请确认本地模型服务已启动（Ollama：打开 Ollama 应用，或运行 ollama serve）` };
+  }
+}
+
 /** 用一个很短的请求测试 AI 是否可用 */
 async function testAI(configPath: string) {
   const config = await loadConfig(configPath);
@@ -424,7 +440,8 @@ async function testAI(configPath: string) {
       system: "你是连接测试助手。",
       prompt: "请只回复四个字：连接成功",
       effort: "low",
-      signal: AbortSignal.timeout(60_000),
+      // 本地模型首次调用需要加载到内存，给更长时间
+      signal: AbortSignal.timeout(config.ai.provider === "local" ? 300_000 : 60_000),
     });
     return { ok: true, model: `${PROVIDER_INFO[client.provider].name} · ${client.model}`, reply: reply.trim().slice(0, 200) };
   } catch (e) {
