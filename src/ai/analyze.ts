@@ -62,6 +62,13 @@ const num = z.preprocess((v) => {
 
 const TIER_IDS = ["down15", "down25", "up25", "up35", "up45", "up60", "up100"] as const;
 
+/** 字符串 → 单元素数组（"down15, down25" 这类逗号分隔的也拆开）；空字符串视为没有 */
+function asList(v: unknown): unknown {
+  if (typeof v !== "string") return v;
+  const items = v.split(/[,，、;；\s]+/).map((s) => s.trim()).filter(Boolean);
+  return items.length ? items : null;
+}
+
 export const extractionSchema = z.object({
   symbol: z.string().nullable().optional(),
   name: z.string().nullable().optional(),
@@ -73,8 +80,9 @@ export const extractionSchema = z.object({
     .object({ lower: num, upper: num, step: z.union([z.number(), z.string()]).nullable().optional(), size: num })
     .nullable()
     .optional(),
-  triggered: z.array(z.string()).nullable().optional(),
-  missing: z.array(z.string()).nullable().optional(),
+  // 部分模型（如 Qwen3.8 MLX 版）只有一项时会写成字符串，这里统一转成数组
+  triggered: z.preprocess(asList, z.array(z.string()).nullable().optional()),
+  missing: z.preprocess(asList, z.array(z.string()).nullable().optional()),
 });
 
 export type Extraction = z.infer<typeof extractionSchema>;

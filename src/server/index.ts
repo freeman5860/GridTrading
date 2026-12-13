@@ -1,8 +1,10 @@
-// gridbot serve：本地网页控制台。
+// 控制台服务：桌面端（desktop/main.js）在本机启动，应用窗口加载这里的页面和接口。
 // 只依赖 Node 内置 http 模块；前端是 web/ 下的静态文件，无需构建。
 //
-// 安全：默认只监听 127.0.0.1；校验 Host（防 DNS 重绑定）和 Origin（防 CSRF）；接口从不返回密钥。
+// 安全：只监听本机地址；校验 Host（防 DNS 重绑定）和 Origin（防 CSRF）；
+// 设置 token 时每个请求都必须带上对应的 Cookie（桌面端每次启动随机生成），浏览器直接打开会被拒绝；接口从不返回密钥。
 
+import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { access, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -25,6 +27,7 @@ import { renderTestEmail } from "../notify/render.js";
 import { notifierFor } from "../scheduler.js";
 import { readSetup, saveAI, saveNotify, saveWatchlist } from "./setup.js";
 import { disabledMonitor, type Monitor } from "./monitor.js";
+import type { LocalModelManager } from "../local/manager.js";
 
 export interface ServeOptions {
   configPath: string;
@@ -32,7 +35,13 @@ export interface ServeOptions {
   port: number;
   /** 内置定时监控（不开启时只能手动查看） */
   monitor?: Monitor;
+  /** 访问令牌：每个请求都必须带 Cookie `gridbot_token=<token>`。桌面端启动时随机生成并写入应用窗口 */
+  token?: string;
+  /** 内置模型管理（只有桌面端提供） */
+  local?: LocalModelManager;
 }
+
+export const TOKEN_COOKIE = "gridbot_token";
 
 const WEB_DIR = new URL("../../web/", import.meta.url);
 const STATIC: Record<string, { file: URL | string; type: string }> = {
@@ -87,13 +96,28 @@ export function hostnameOf(hostHeader: string | undefined): string | undefined {
   return m?.[1]?.toLowerCase();
 }
 
+/** 从 Cookie 头中取出指定名称的值 */
+export function cookieValue(header: string | undefined, name: string): string | undefined {
+  for (const part of (header ?? "").split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return undefined;
+}
+
+function tokenMatches(given: string | undefined, expected: string): boolean {
+  if (!given) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 export function startServer(opts: ServeOptions): Promise<Server> {
+  if (opts.host === "0.0.0.0" || opts.host === "::") return Promise.reject(new Error("控制台只允许监听本机地址"));
   const hosts = allowedHosts(opts.host);
-  // 监听 0.0.0.0 时允许任何 Host（用户明确选择了局域网访问）
-  const anyHost = opts.host === "0.0.0.0" || opts.host === "::";
 
   const server = createServer((req, res) => {
-    handle(req, res, opts, hosts, anyHost).catch((e: unknown) => {
+    handle(req, res, opts, hosts).catch((e: unknown) => {
       const status = e instanceof HttpError ? e.status : e instanceof ConfigError ? 400 : 500;
       if (status === 500) console.error("[serve]", e);
       if (!res.headersSent) sendJson(res, status, { error: (e as Error).message });
@@ -106,12 +130,15 @@ export function startServer(opts: ServeOptions): Promise<Server> {
   });
 }
 
-async function handle(req: IncomingMessage, res: ServerResponse, opts: ServeOptions, hosts: Set<string>, anyHost: boolean) {
+async function handle(req: IncomingMessage, res: ServerResponse, opts: ServeOptions, hosts: Set<string>) {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
 
   const hostname = hostnameOf(req.headers.host);
-  if (!anyHost && (!hostname || !hosts.has(hostname))) throw new HttpError(403, "不允许的 Host");
+  if (!hostname || !hosts.has(hostname)) throw new HttpError(403, "不允许的 Host");
+  if (opts.token && !tokenMatches(cookieValue(req.headers.cookie, TOKEN_COOKIE), opts.token)) {
+    throw new HttpError(403, "请在 gridbot 桌面端中打开控制台");
+  }
 
   const url = new URL(req.url ?? "/", "http://localhost");
   const method = req.method ?? "GET";
@@ -154,6 +181,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ServeOpti
   if (route === "POST /api/setup/test-ai") return sendJson(res, 200, await testAI(opts.configPath));
   if (route === "GET /api/setup/local-models") return sendJson(res, 200, await localModels(url.searchParams.get("baseURL")));
 
+  // 内置模型
+  if (url.pathname.startsWith("/api/local/")) return sendJson(res, 200, await localRoute(req, route, opts.local));
+
   const m = url.pathname.match(/^\/api\/holdings\/([^/]+)(\/execute|\/reset|\/dismiss)?$/);
   if (m && method === "POST") {
     const symbol = normalizeSymbol(decodeURIComponent(m[1]!)).symbol;
@@ -168,6 +198,46 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ServeOpti
 }
 
 // ---------------- 接口实现 ----------------
+
+async function localRoute(req: IncomingMessage, route: string, local: LocalModelManager | undefined) {
+  if (route === "GET /api/local/status") return local ? { supported: true, ...(await local.status()) } : { supported: false };
+  if (!local) throw new HttpError(404, "内置模型只能在 gridbot 桌面端中使用");
+  if (route === "GET /api/local/logs") return { lines: local.recentLogs() };
+  if (!route.startsWith("POST ")) throw new HttpError(404, "未找到");
+  const body = await readJson(req, 16 * 1024);
+  const variant = typeof body.variant === "string" ? body.variant : "";
+  try {
+    switch (route) {
+      case "POST /api/local/download":
+        await local.startDownload(variant, typeof body.source === "string" ? (body.source as never) : undefined);
+        break;
+      case "POST /api/local/cancel":
+        local.cancelDownload();
+        break;
+      case "POST /api/local/remove":
+        await local.remove(variant);
+        break;
+      case "POST /api/local/load":
+        await local.load(variant);
+        break;
+      case "POST /api/local/unload":
+        await local.unload();
+        break;
+      case "POST /api/local/settings":
+        await local.saveSettings({
+          source: typeof body.source === "string" ? (body.source as never) : undefined,
+          idleMinutes: body.idleMinutes === undefined ? undefined : Number(body.idleMinutes),
+        });
+        break;
+      default:
+        throw new HttpError(404, "未找到");
+    }
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(400, (e as Error).message);
+  }
+  return { ok: true, ...(await local.status()) };
+}
 
 /** 控制台首页数据：各市场状态 + 每个标的的行情与规则计算（试运行，不保存状态） */
 async function status(configPath: string) {
@@ -441,7 +511,7 @@ async function testAI(configPath: string) {
       prompt: "请只回复四个字：连接成功",
       effort: "low",
       // 本地模型首次调用需要加载到内存，给更长时间
-      signal: AbortSignal.timeout(config.ai.provider === "local" ? 300_000 : 60_000),
+      signal: AbortSignal.timeout(config.ai.provider === "local" || config.ai.provider === "builtin" ? 300_000 : 60_000),
     });
     return { ok: true, model: `${PROVIDER_INFO[client.provider].name} · ${client.model}`, reply: reply.trim().slice(0, 200) };
   } catch (e) {

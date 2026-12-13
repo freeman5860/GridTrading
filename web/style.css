@@ -278,3 +278,15 @@ dialog h2 { margin: 0 0 12px; font-size: 17px; }
   .tabs button { padding: 6px 9px; }
   .brand span { display: none; }
 }
+
+/* 内置模型 */
+.local-model { display: flex; flex-direction: column; gap: 12px; }
+.variants { display: flex; flex-direction: column; gap: 8px; }
+.variant { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); background: var(--bg); border-radius: 10px; padding: 10px 12px; }
+.variant.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.variant-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.variant .row { flex-wrap: wrap; gap: 6px; }
+.download { display: flex; flex-direction: column; gap: 4px; }
+.download progress { width: 100%; height: 8px; accent-color: var(--accent); }
+.download .row { align-items: center; gap: 12px; }
+.tag.ok { color: var(--down); border-color: currentColor; }

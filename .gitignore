@@ -44,3 +44,9 @@ next-env.d.ts
 /dist
 .gridbot/
 gridbot.yaml
+
+# 桌面端打包产物
+/release
+
+# 构建时下载的推理引擎（node desktop/fetch-engine.mjs）
+/desktop/engine

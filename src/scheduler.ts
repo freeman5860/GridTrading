@@ -102,7 +102,8 @@ export async function tick(config: Config, deps: TickDeps = {}): Promise<TickOut
 }
 
 /** 本地模型推理较慢（尤其是首次加载模型时），放宽超时 */
-const aiTimeout = (config: Config, ms: number) => (config.ai?.provider === "local" ? ms * 4 : ms);
+// 本机运行的模型比云端慢，内置模型还可能需要先加载到内存
+const aiTimeout = (config: Config, ms: number) => (config.ai?.provider === "local" || config.ai?.provider === "builtin" ? ms * 4 : ms);
 
 function markReviewError(result: CheckResult, error: string) {
   for (const i of result.items)

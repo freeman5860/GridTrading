@@ -105,7 +105,7 @@ const configSchema = z.object({
     .default({ interval: 15 * 60_000 }),
   ai: z
     .object({
-      provider: z.enum(["claude", "openai", "gemini", "local"]),
+      provider: z.enum(["builtin", "claude", "openai", "gemini", "local"]),
       apiKey: optionalString,
       /** 仅 Claude：代理网关的 Bearer Token，可代替 apiKey */
       authToken: optionalString,
@@ -259,10 +259,13 @@ schedule:
 
 # AI 分析（gridbot analyze）与邮件点评，可选
 # ai:
-#   provider: claude       # claude | openai | gemini | local（本地模型，如 Ollama 部署的 Qwen）
+#   provider: claude       # builtin（桌面端内置 Qwen4）| claude | openai | gemini | local（本地模型，如 Ollama 部署的 Qwen）
 #   apiKey: \${ANTHROPIC_API_KEY}   # openai 用 \${OPENAI_API_KEY}，gemini 用 \${GEMINI_API_KEY}
 #   model: claude-opus-5-5 # 不填使用默认模型（openai: gpt-5.5，gemini: gemini-3.8-flash）
 #   # baseURL: https://api.deepseek.com   # provider: openai 时可指向任意 OpenAI 兼容服务
+#   # 桌面端内置模型示例（在设置向导中下载，不需要 apiKey 和 baseURL）：
+#   # provider: builtin
+#   # model: UD-Q4_K_XL     # 量化版本：UD-Q4_K_XL / UD-Q3_K_XL / UD-IQ2_XXS，不填使用已下载的版本
 #   # 本地模型示例（不需要 apiKey）：
 #   # provider: local
 #   # model: qwen3.8:27b    # 默认；内存不够时可用更小的模型，如 qwen3:8b（识别截图需要视觉模型）

@@ -9,9 +9,9 @@
 功能：
 
 - **监控**：`gridbot run` 在各市场交易时段内定时检查，有信号时通过邮件、企业微信、钉钉、飞书、Telegram、Bark、Server酱提醒。
-- **控制台**：`gridbot serve` 启动本地网页，按向导配置持仓、提醒渠道和 AI，查看持仓和信号，成交后一键更新持仓，上传截图让 AI 分析。控制台运行时也会在交易时段定时检查并发送提醒（与 `gridbot run` 相同，可用 `--no-monitor` 关闭）。
+- **桌面端**：macOS / Windows / Linux 应用，按向导配置持仓、提醒渠道和 AI，查看持仓和信号，成交后一键更新持仓，上传截图让 AI 分析。运行时在交易时段定时检查并发送提醒（与 `gridbot run` 相同），关闭窗口后在菜单栏 / 托盘继续运行。见[桌面端](#桌面端)。
 - **免服务器**：用 GitHub Actions 定时运行，见 [docs/github-actions.md](docs/github-actions.md)。
-- **AI**：支持 Claude / ChatGPT（含 OpenAI 兼容服务）/ Gemini / 本地部署的模型（如 Ollama 上的 Qwen）。规则引擎算出买卖信号后，AI 结合近 60 个交易日走势决定执行、减量还是暂缓；也负责识别截图和解读信号。AI 不能增加数量。
+- **AI**：桌面端内置 Qwen4-35B-A3B（llama.cpp 在本机运行，一键下载，免费、数据不出本机）；也支持 Claude / ChatGPT（含 OpenAI 兼容服务）/ Gemini / 自行部署的本地模型（如 Ollama 上的 Qwen）。规则引擎算出买卖信号后，AI 结合近 60 个交易日走势决定执行、减量还是暂缓；也负责识别截图和解读信号。AI 不能增加数量。
 
 ## 快速开始
 
@@ -44,8 +44,6 @@ gridbot check               # 拉取行情并检查
 | `gridbot analyze -s 510300` | AI 解读配置中某个标的的当前状态 |
 | `gridbot notify-test` | 向所有提醒渠道发送测试消息，逐个显示结果 |
 | `gridbot markets` | 查看各市场是否开盘、交易时段和下次开盘时间 |
-| `gridbot serve` | 启动本地网页控制台（默认 http://127.0.0.1:8686），同时定时检查并提醒 |
-| `gridbot serve --no-monitor` | 只启动控制台，不定时检查（提醒已由 `gridbot run` / GitHub Actions 负责时使用） |
 | `gridbot quote 510300 700 AAPL` | 查询实时行情 |
 | `gridbot reset <代码…>` / `--all` | 清除状态，开始新一轮 |
 
@@ -181,13 +179,16 @@ gridbot analyze -s hk00700 --thinking     # 显示思考过程
 用 Ollama、LM Studio、vLLM、llama.cpp 等在本机或内网部署的模型，数据不出本地，也不产生 API 费用。推荐 Qwen3.8-27B：支持识别截图和思考模式，Q4 量化约 18 GB，需要 24 GB 以上内存（Mac 统一内存或显存）。
 
 ```bash
-ollama pull qwen3.8:27b       # 需要 Ollama 0.32.12 或更新版本
+ollama pull qwen3.8:27b-mlx   # Apple Silicon（M 系列芯片）用 MLX 版本，快很多
+ollama pull qwen3.8:27b       # Windows / Linux（需要 Ollama 0.32.12 或更新版本）
 ```
+
+实测（M4 Pro 64 GB）：MLX 版生成约 22 token/秒，一次 AI 决策约 1 分钟；通用版约 4 token/秒，一次决策约 2 分半。
 
 ```yaml
 ai:
   provider: local
-  model: qwen3.8:27b
+  model: qwen3.8:27b-mlx     # Windows / Linux 用 qwen3.8:27b
   # baseURL: http://127.0.0.1:11434/v1   # 默认 Ollama；LM Studio 为 :1234/v1，vLLM 为 :8000/v1
   # apiKey: ...                          # 服务需要认证时才填
 ```
@@ -206,12 +207,7 @@ ai:
 - 现价优先使用实时行情，获取失败时才用截图里识别的价格。
 - 定时监控只在有交易信号时调用 AI（决策和可选的点评），没有信号时不调用；点评失败也不影响发送。
 
-### 本地网页控制台
-
-```bash
-gridbot serve                 # 打开 http://127.0.0.1:8686
-gridbot serve --port 9000
-```
+### 控制台（桌面端）
 
 - **监控**：各市场开盘状态，每个标的的现价、相对基准价、档位刻度、当前信号、下一触发价、网格位置，每分钟自动刷新。
 - **已按信号成交**：记录已触发的档位（之后不再提醒），并把配置里的持仓更新为成交后的数量；部分成交时可以手动填写。
@@ -219,8 +215,7 @@ gridbot serve --port 9000
 - **AI 分析**：上传、拖拽或粘贴截图，流式显示识别结果、引擎计算和 AI 解读。
 - **规则**：查看完整的交易规则。
 
-控制台默认只允许本机访问，并会拒绝来自其他网站的请求；接口不会返回 API Key、邮箱密码等密钥。
-`--host 0.0.0.0` 可以让局域网内的手机访问，但控制台能修改配置、调用 AI（产生费用），请只在可信网络中使用。
+控制台只能在桌面端窗口中打开：内置服务只监听本机，每次启动随机生成访问令牌，用浏览器直接访问会被拒绝；接口不会返回 API Key、邮箱密码等密钥。
 
 ### GitHub Actions（无需服务器）
 
@@ -230,11 +225,64 @@ Fork 本仓库，把配置放进 Secret `GRIDBOT_CONFIG`，设置变量 `GRIDBOT
 
 ```bash
 docker build -t gridbot .
-docker run -d --name gridbot -v "$PWD:/data" -e SMTP_PASS=授权码 gridbot                       # 定时监控
-docker run -d -p 127.0.0.1:8686:8686 -v "$PWD:/data" gridbot serve --host 0.0.0.0             # 网页控制台
+docker run -d --name gridbot -v "$PWD:/data" -e SMTP_PASS=授权码 gridbot   # 定时监控
 ```
 
 当前目录需要有 `gridbot.yaml`，状态文件也会写在这里。容器以 `node` 用户（uid 1000）运行，如果写入状态时提示没有权限，请调整目录权限。
+
+## 桌面端
+
+控制台以桌面应用的形式提供（macOS / Windows / Linux）：
+
+- 打开即进入控制台，首次使用按向导设置持仓、提醒渠道和 AI；
+- 关闭窗口后留在菜单栏（macOS）/ 托盘（Windows、Linux）继续定时检查，有交易信号时除了原有的提醒渠道，还会弹出系统通知；
+- 托盘菜单可以立即检查、查看上次 / 下次检查时间、设置开机启动、退出。
+
+### 内置模型（Qwen4-35B-A3B）
+
+桌面端自带 [llama.cpp](https://github.com/ggml-org/llama.cpp) 推理引擎，可以在本机运行 [Qwen4-35B-A3B](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF)（Apache-2.0）。在「设置 → AI」中选「内置 Qwen4」：
+
+- 选择版本并下载。会按本机内存推荐版本：
+
+  | 版本 | 下载大小 | 建议内存 |
+  |---|---|---|
+  | 标准（UD-Q4_K_XL） | 37.1 GB | 48 GB 以上 |
+  | 均衡（UD-Q3_K_XL） | 31.8 GB | 32 GB 以上 |
+  | 省内存（UD-IQ2_XXS） | 24.3 GB | 16–24 GB（较慢） |
+
+  每个版本包括模型主体、约 11.5 GB 的 engram 表（每层 n-gram 嵌入，三个版本共用，只下载一次）和识别截图用的视觉投影（0.9 GB）。
+- 下载源可选 Hugging Face、hf-mirror.com 或魔搭社区（ModelScope），国内建议用后两个。中断、暂停、切换下载源后都会从断点继续；每个文件下载完都会校验 sha256。
+- AI 调用时自动加载模型（约需 1 分钟），空闲一段时间后释放内存（默认 10 分钟，可设为常驻）。托盘菜单可以随时释放模型内存。
+- 推理引擎只监听本机，并用每次启动随机生成的密钥保护，其他程序无法使用。
+- 模型文件在应用数据目录的 `models/` 下（如 macOS：`~/Library/Application Support/gridbot/models`）。在设置中删除版本即可释放磁盘空间。
+
+内置模型只能在桌面端使用。命令行（`gridbot run` 等）请用 `provider: local` 连接 Ollama 等服务，或使用云端模型。
+
+### 配置文件位置
+
+配置文件默认放在系统的应用数据目录，可以从托盘菜单「打开配置文件所在目录」找到：
+
+| 系统 | 位置 |
+|---|---|
+| macOS | `~/Library/Application Support/gridbot/gridbot.yaml` |
+| Windows | `%APPDATA%\gridbot\gridbot.yaml` |
+| Linux | `~/.config/gridbot/gridbot.yaml` |
+
+已经有配置文件的话，可以复制过去，或者用环境变量 `GRIDBOT_CONFIG` 指定。桌面端已经在定时检查，不要再同时运行 `gridbot run`，否则会收到重复提醒。
+
+从源码运行和打包：
+
+```bash
+npm install
+npm run desktop        # 编译、下载推理引擎（llama.cpp）并打开桌面端
+npm run dist:mac       # 打包 macOS dmg（Apple 芯片和 Intel 各一个）
+npm run dist:win       # 打包 Windows 安装程序
+npm run dist:linux     # 打包 Linux AppImage
+```
+
+打包时会按目标平台下载固定版本的 llama.cpp（`desktop/fetch-engine.mjs`，校验 sha256）：macOS 用 Metal 加速，Windows / Linux 用 Vulkan（NVIDIA、AMD、Intel 显卡都可以，没有显卡时用 CPU）。产物在 `release/` 目录。也可以在 GitHub Actions 中手动运行 `desktop` 工作流，一次打出三个平台的安装包；推送 `v*` 标签时会上传到 Releases 草稿。
+
+macOS 安装包没有签名，首次打开会被拦截：在「系统设置 → 隐私与安全性」中点「仍要打开」即可。
 
 ## 开发
 
@@ -253,8 +301,10 @@ src/scheduler.ts  定时运行：交易时段判断 → 检查 → 发邮件 →
 src/notify/    邮件渲染与发送（SMTP）
 src/ai/        多模型适配、截图识别、分析与邮件点评
 src/cli/       命令行
-src/server/    本地控制台服务器（gridbot serve）
+src/server/    控制台服务（由桌面端在本机启动）和内置定时监控
 web/           控制台前端（纯 HTML / JS，无需构建）
+src/local/     内置模型：模型目录、断点续传下载、llama.cpp 进程管理
+desktop/       桌面端（Electron 主进程、图标、推理引擎下载脚本）
 .github/workflows/gridbot.yml   GitHub Actions 定时监控模板
 ```
 

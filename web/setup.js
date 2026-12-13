@@ -65,6 +65,10 @@ const CHANNELS = {
 };
 
 const AI_UI = {
+  builtin: {
+    label: "内置 Qwen4（推荐）",
+    desc: "在本机运行 Qwen4-35B-A3B：免费、数据不出本机，首次需下载 24–37 GB",
+  },
   claude: {
     label: "Claude",
     desc: "Anthropic，识图和分析能力强",
@@ -89,7 +93,7 @@ const AI_UI = {
     desc: "Ollama / LM Studio / vLLM，如 Qwen 3.8，免费、数据不出本机",
     keyHint: "一般不需要",
     baseHint: "Ollama 默认 http://127.0.0.1:11434/v1；LM Studio 为 :1234/v1；vLLM 为 :8000/v1",
-    modelHint: "从本机已安装的模型中选择；推荐 qwen3.8:27b（ollama pull qwen3.8:27b，约 18 GB，需要 24 GB 以上内存，支持识别截图）",
+    modelHint: "从本机已安装的模型中选择；推荐 Qwen3.8 27B：Apple Silicon 用 qwen3.8:27b-mlx（快很多），其他平台用 qwen3.8:27b；约 18 GB，需要 24 GB 以上内存，支持识别截图",
   },
 };
 
@@ -658,6 +662,14 @@ function aiFields(st, loadFields, redraw) {
 
   const ui = AI_UI[st.provider];
   const info = data.providers[st.provider];
+  const reviewChecks = h(
+    "div",
+    { class: "checks" },
+    checkbox(st, "review", "交易信号先由 AI 决策（执行 / 减量 / 暂缓），结论随提醒发送；暂缓的档位每个交易日重新决策"),
+    checkbox(st, "emailComment", st.provider === "builtin" ? "提醒中附带 AI 点评（每次提醒多调用一次模型）" : "提醒中附带 AI 点评（每次提醒调用一次 AI，可能产生费用）"),
+  );
+  if (st.provider === "builtin") return [choices, builtinPanel(st), reviewChecks];
+
   const fields = [
     secretInput(st, "apiKey", st.keyView, {
       label: st.provider === "local" ? "API Key（可选）" : "API Key",
@@ -680,17 +692,202 @@ function aiFields(st, loadFields, redraw) {
       ),
     );
   }
-  return [
-    choices,
-    h("div", { class: "form-grid" }, fields),
-    ...more,
-    h(
+  return [choices, h("div", { class: "form-grid" }, fields), ...more, reviewChecks];
+}
+
+// ---------------- 内置模型（桌面端） ----------------
+
+const GB = 1e9;
+const gb = (n) => `${(n / GB).toFixed(n >= 100 * GB ? 0 : 1)} GB`;
+// 内存按 1024³ 计，与系统显示一致（64 GB 内存不会显示成 68.7 GB）
+const memGB = (n) => `${Math.round(n / 1024 ** 3)} GB`;
+const IDLE_CHOICES = [
+  [5, "空闲 5 分钟后释放内存"],
+  [10, "空闲 10 分钟后释放内存"],
+  [30, "空闲 30 分钟后释放内存"],
+  [60, "空闲 1 小时后释放内存"],
+  [0, "常驻内存（响应最快）"],
+];
+
+function duration(sec) {
+  if (!Number.isFinite(sec) || sec <= 0) return "";
+  if (sec < 90) return `${Math.round(sec)} 秒`;
+  if (sec < 5400) return `${Math.round(sec / 60)} 分钟`;
+  return `${(sec / 3600).toFixed(1)} 小时`;
+}
+
+/** 下载、选择、加载内置模型。下载和加载在后台进行，这里每秒刷新一次状态 */
+function builtinPanel(st) {
+  const box = h("div", { class: "local-model" }, h("div", { class: "muted small" }, "正在读取内置模型状态…"));
+  let status = null;
+  let busy = false;
+  let error = "";
+  let timer = null;
+  let attached = false;
+
+  async function refresh() {
+    try {
+      status = await api("/api/local/status");
+      if (status.supported && !st.model) {
+        // 默认选已下载的版本，否则选按内存推荐的版本
+        st.model = status.variants.find((v) => v.installed)?.id ?? status.recommended;
+      }
+    } catch (e) {
+      error = e.message;
+    }
+    draw();
+    const active = status?.download?.phase === "downloading" || status?.download?.phase === "verifying" || status?.engine?.state === "loading";
+    clearTimeout(timer);
+    // 面板被移除（切换步骤、换了服务）后停止刷新
+    attached ||= box.isConnected;
+    if (!attached || box.isConnected) timer = setTimeout(refresh, active ? 1000 : 5000);
+  }
+
+  async function act(path, body = {}) {
+    busy = true;
+    error = "";
+    draw();
+    try {
+      status = { supported: true, ...(await api(path, body)) };
+    } catch (e) {
+      error = e.message;
+    } finally {
+      busy = false;
+      refresh();
+    }
+  }
+
+  function draw() {
+    if (!status) return;
+    if (!status.supported) {
+      box.replaceChildren(h("div", { class: "fail-line" }, "✗ 内置模型只能在 gridbot 桌面端中使用。命令行请选择「本地模型」（Ollama 等）或云端模型。"));
+      return;
+    }
+    const dl = status.download;
+    const downloading = dl && (dl.phase === "downloading" || dl.phase === "verifying");
+    const eng = status.engine;
+
+    const head = h(
       "div",
-      { class: "checks" },
-      checkbox(st, "review", "交易信号先由 AI 决策（执行 / 减量 / 暂缓），结论随提醒发送；暂缓的档位每个交易日重新决策"),
-      checkbox(st, "emailComment", "提醒中附带 AI 点评（每次提醒调用一次 AI，可能产生费用）"),
-    ),
-  ];
+      { class: "facts small" },
+      h("span", {}, `模型：${status.model.name}（${status.model.license}）`),
+      h("span", {}, `本机内存 ${memGB(status.memory)}`),
+      status.diskFree !== undefined && h("span", {}, `可用磁盘 ${gb(status.diskFree)}`),
+    );
+
+    const rows = status.variants.map((v) => {
+      const selected = st.model === v.id;
+      const tooBig = status.memory < v.minMemory;
+      const thisDl = dl?.variant === v.id ? dl : null;
+      const partial = !v.installed && v.remaining < v.size;
+      const actions = [];
+      if (v.installed) {
+        if (!selected) actions.push(h("button", { type: "button", class: "btn small", onclick: () => ((st.model = v.id), draw()) }, "使用这个"));
+        if (eng.state === "running" && eng.variant === v.id) {
+          actions.push(h("button", { type: "button", class: "btn small", disabled: busy, onclick: () => act("/api/local/unload") }, "卸载"));
+        } else if (eng.state !== "loading") {
+          actions.push(h("button", { type: "button", class: "btn small", disabled: busy || !status.available, onclick: () => act("/api/local/load", { variant: v.id }) }, "加载"));
+        }
+        actions.push(
+          h("button", {
+            type: "button",
+            class: "btn small",
+            disabled: busy,
+            onclick: () => {
+              if (confirm(`删除 ${status.model.name} ${v.id}？之后需要重新下载。`)) act("/api/local/remove", { variant: v.id });
+            },
+          }, "删除"),
+        );
+      } else if (!downloading) {
+        actions.push(
+          h("button", { type: "button", class: `btn small ${selected ? "primary" : ""}`, disabled: busy, onclick: () => ((st.model = v.id), act("/api/local/download", { variant: v.id })) },
+            partial ? `继续下载（剩 ${gb(v.remaining)}）` : `下载 ${gb(v.remaining)}`),
+        );
+        if (partial) {
+          actions.push(h("button", { type: "button", class: "btn small", disabled: busy, onclick: () => confirm(`删除 ${v.id} 已下载的部分？`) && act("/api/local/remove", { variant: v.id }) }, "删除已下载部分"));
+        }
+      }
+
+      let state;
+      if (v.installed) {
+        state = eng.variant === v.id && eng.state === "running" ? h("span", { class: "tag ok" }, "已加载") : eng.variant === v.id && eng.state === "loading" ? h("span", { class: "tag" }, "加载中…") : h("span", { class: "tag" }, "已下载");
+      }
+
+      return h(
+        "div",
+        { class: `variant ${selected ? "selected" : ""}` },
+        h(
+          "div",
+          { class: "variant-head" },
+          h("label", { class: "check" },
+            h("input", { type: "radio", name: "builtin-variant", checked: selected, onchange: () => ((st.model = v.id), draw()) }),
+            h("b", {}, v.label), h("span", { class: "muted small" }, ` ${v.id} · ${gb(v.size)}`)),
+          status.recommended === v.id && h("span", { class: "tag" }, "按本机内存推荐"),
+          state,
+        ),
+        h("div", { class: `small ${tooBig ? "warn-text" : "muted"}` }, tooBig ? `${v.note}；本机内存 ${memGB(status.memory)}，可能运行很慢或加载失败` : v.note),
+        thisDl && progressView(thisDl),
+        actions.length > 0 && h("div", { class: "row" }, actions),
+      );
+    });
+
+    const sourceSel = h(
+      "select",
+      { disabled: downloading || busy, onchange: (e) => act("/api/local/settings", { source: e.target.value }) },
+      status.sources.map((s) => h("option", { value: s.id, selected: s.id === status.settings.source }, s.name)),
+    );
+    const idleSel = h(
+      "select",
+      { disabled: busy, onchange: (e) => act("/api/local/settings", { idleMinutes: Number(e.target.value) }) },
+      IDLE_CHOICES.map(([m, label]) => h("option", { value: m, selected: m === status.settings.idleMinutes }, label)),
+    );
+
+    const engineLine =
+      eng.state === "running"
+        ? okLine(true, `已加载 ${eng.variant}${eng.busy ? `，正在处理 ${eng.busy} 个请求` : ""}`)
+        : eng.state === "loading"
+          ? h("div", { class: "muted small" }, `正在加载 ${eng.variant ?? ""} 到内存，约需 1 分钟…`)
+          : h("div", { class: "muted small" }, "未加载：AI 调用时自动加载，空闲后自动释放内存。");
+
+    // replaceChildren 会把 false / undefined 显示成文字，先过滤
+    const parts = [
+      head,
+      !status.available && h("div", { class: "fail-line" }, `✗ ${status.unavailableReason}`),
+      h("div", { class: "variants" }, rows),
+      h("div", { class: "form-grid" },
+        field("下载源", sourceSel, `${status.sources.find((s) => s.id === status.settings.source)?.note ?? ""}。下载失败或很慢时换一个，已下载的部分会保留`),
+        field("内存占用", idleSel, "模型加载后约占用 15–30 GB 内存"),
+      ),
+      engineLine,
+      eng.error && h("div", { class: "fail-line" }, `✗ ${eng.error}`),
+      error && h("div", { class: "error" }, error),
+    ];
+    box.replaceChildren(...parts.filter(Boolean));
+  }
+
+  function progressView(dl) {
+    if (dl.phase === "done") return h("div", { class: "ok-line" }, "✓ 下载完成，已校验");
+    if (dl.phase === "cancelled") return h("div", { class: "muted small" }, "已暂停，已下载的部分会保留，可以继续下载");
+    if (dl.phase === "error") return h("div", { class: "fail-line" }, `✗ ${dl.error}（可以换一个下载源后继续）`);
+    const pct = dl.total ? Math.min(100, (dl.done / dl.total) * 100) : 0;
+    const eta = dl.speed > 0 ? duration((dl.total - dl.done) / dl.speed) : "";
+    return h(
+      "div",
+      { class: "download" },
+      h("progress", { max: 100, value: pct.toFixed(1) }),
+      h(
+        "div",
+        { class: "row small muted" },
+        h("span", {}, dl.phase === "verifying" ? "正在校验已下载的部分…" : `${gb(dl.done)} / ${gb(dl.total)}（${pct.toFixed(1)}%）`),
+        dl.speed > 0 && h("span", {}, `${(dl.speed / 1e6).toFixed(1)} MB/s`),
+        eta && h("span", {}, `剩余约 ${eta}`),
+        h("button", { type: "button", class: "btn small", onclick: () => act("/api/local/cancel") }, "暂停"),
+      ),
+    );
+  }
+
+  refresh();
+  return box;
 }
 
 /** 本地模型：列出本机服务上已安装的模型供选择，也可以手动填写 */
@@ -753,7 +950,7 @@ function renderDone() {
       h(
         "li",
         {},
-        "保持控制台（gridbot serve）运行，就会在交易时段按间隔自动检查并发送提醒；监控页顶部可以看到上次检查结果。也可以不开网页，单独运行 ",
+        "保持 gridbot 桌面端运行（关闭窗口后在菜单栏 / 托盘继续运行），就会在交易时段按间隔自动检查并发送提醒；监控页顶部可以看到上次检查结果。在服务器上也可以用命令行单独运行 ",
         cmd("gridbot run"),
         "。",
       ),

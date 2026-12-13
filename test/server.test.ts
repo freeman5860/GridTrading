@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Quote } from "../src/core/types.js";
 import { tencentSource } from "../src/market/tencent.js";
-import { allowedHosts, hostnameOf, startServer } from "../src/server/index.js";
+import { allowedHosts, cookieValue, hostnameOf, startServer, TOKEN_COOKIE } from "../src/server/index.js";
 
 const SECRET_KEY = "sk-test-SECRET-should-never-leak";
 const SECRET_PASS = "smtp-SECRET-should-never-leak";
@@ -79,6 +79,34 @@ describe("安全", () => {
       request(base + "/api/status", { headers: { Host: "evil.example.com" } }, (res) => resolve(res.statusCode ?? 0)).end();
     });
     expect(status).toBe(403);
+  });
+
+  it("设置 token 时只接受带正确 Cookie 的请求（只能从桌面端访问）", async () => {
+    const token = "a".repeat(64);
+    const guarded = await startServer({ configPath, host: "127.0.0.1", port: 0, token });
+    const url = `http://127.0.0.1:${(guarded.address() as { port: number }).port}`;
+    try {
+      expect((await fetch(url + "/")).status).toBe(403);
+      expect((await fetch(url + "/api/status")).status).toBe(403);
+      expect((await fetch(url + "/api/status", { headers: { Cookie: `${TOKEN_COOKIE}=wrong` } })).status).toBe(403);
+      const ok = await fetch(url + "/api/status", { headers: { Cookie: `other=1; ${TOKEN_COOKIE}=${token}` } });
+      expect(ok.status).toBe(200);
+    } finally {
+      await new Promise<void>((r) => guarded.close(() => r()));
+    }
+    expect(cookieValue("a=1; b = 2", "b")).toBe("2");
+    expect(cookieValue(undefined, "a")).toBeUndefined();
+  });
+
+  it("内置模型接口：没有桌面端时提示不支持", async () => {
+    expect(await (await fetch(base + "/api/local/status")).json()).toEqual({ supported: false });
+    const r = await post("/api/local/load", { variant: "UD-Q4_K_XL" });
+    expect(r.status).toBe(404);
+    expect(((await r.json()) as { error: string }).error).toContain("桌面端");
+  });
+
+  it("不允许监听所有网卡", async () => {
+    await expect(startServer({ configPath, host: "0.0.0.0", port: 0 })).rejects.toThrow("本机");
   });
 
   it("拒绝跨站 POST 和非 JSON 请求", async () => {

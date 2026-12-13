@@ -102,7 +102,7 @@ function renderMonitor(m) {
     box.className = "monitor off";
     box.replaceChildren(
       h("span", { class: "light" }),
-      h("span", {}, "控制台未开启定时监控（--no-monitor），提醒需要由 gridbot run 或 GitHub Actions 发送"),
+      h("span", {}, "定时监控未开启，提醒需要由 gridbot run 或 GitHub Actions 发送"),
     );
     return;
   }

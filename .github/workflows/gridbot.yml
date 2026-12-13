@@ -41,6 +41,8 @@ jobs:
           cache: npm
 
       - name: 安装并构建
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1   # 只用命令行，不需要桌面端
         run: npm ci && npm run build
 
       - name: 写入配置

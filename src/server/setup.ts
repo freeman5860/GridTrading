@@ -371,12 +371,14 @@ export async function saveAI(configPath: string, body: Raw) {
     const old = isObj(raw.ai) ? raw.ai : {};
     // 换了服务商时，旧的 Key 不再适用
     const same = old.provider === provider;
+    const builtin = provider === "builtin";
     const ai = {
       provider,
-      apiKey: resolveSecret(a.apiKey, same ? old.apiKey : undefined),
+      // 内置模型不需要 Key 和地址
+      apiKey: builtin ? undefined : resolveSecret(a.apiKey, same ? old.apiKey : undefined),
       authToken: provider === "claude" ? resolveSecret(a.authToken, same ? old.authToken : undefined) : undefined,
       model: optStr(a.model),
-      baseURL: optStr(a.baseURL),
+      baseURL: builtin ? undefined : optStr(a.baseURL),
       emailComment: a.emailComment === true ? true : undefined,
       // 默认开启，只在关闭时写入（旧名称 reviewBuys 会被删除）
       review: a.review === false ? false : undefined,

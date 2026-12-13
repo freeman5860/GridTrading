@@ -2,7 +2,11 @@
 
 ## 未发布
 
+- **桌面端**：macOS / Windows / Linux 应用（Electron），内置控制台和定时监控；关闭窗口后在菜单栏 / 托盘继续检查，有交易信号时弹出系统通知，支持开机启动。`npm run desktop` 运行，`npm run dist:mac` 等打包，GitHub Actions 的 `desktop` 工作流可一次打出三个平台的安装包。
+- **内置模型 Qwen4-35B-A3B**：桌面端自带 llama.cpp 推理引擎，在「设置 → AI」中选择版本（按本机内存推荐 4-bit / 3-bit / 2-bit）一键下载，支持 Hugging Face、hf-mirror、魔搭三个下载源，断点续传、sha256 校验，各版本共用的 engram 表只下载一次。AI 调用时自动加载，空闲后释放内存；支持识别截图（视觉投影）和 MTP 投机解码。配置为 `ai.provider: builtin`。
+- **行为变化**：移除 `gridbot serve`，控制台只通过桌面端使用。内置服务只监听本机，每次启动随机生成访问令牌，浏览器直接访问会被拒绝；不再支持局域网访问。命令行的 `check` / `run` / `analyze` 等不受影响，桌面端的配置文件位置见 README。
 - **本地模型**：推荐 Qwen3.8-27B（`ollama pull qwen3.8:27b`）。按任务把思考深度传给本地服务（识别用 low、决策用 medium），响应更快；定时检查中本地模型的 AI 超时自动放宽；控制台设置向导列出本机已安装的模型供选择。
+- 识别持仓时兼容模型把列表字段写成字符串的情况（Qwen3.8 MLX 版实测会这样输出），不再判为格式错误。
 - **行为变化**：`provider: local` 不填 `model` 时，默认模型由 `qwen3` 改为 `qwen3.8:27b`。仍在用 qwen3 的请在配置中写明 `model: qwen3`。
 
 ## 0.2.0（2026-11-19）

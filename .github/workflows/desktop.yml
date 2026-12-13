@@ -1,0 +1,48 @@
+# 打包桌面端：macOS（dmg）、Windows（安装程序）、Linux（AppImage）。
+# 手动运行时产物在本次运行的 Artifacts 中；推送 v* 标签时额外上传到 GitHub Releases 的草稿。
+name: desktop
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: 下载推理引擎（llama.cpp）
+        shell: bash
+        run: |
+          case "${{ runner.os }}" in
+            macOS)   node desktop/fetch-engine.mjs darwin arm64 && node desktop/fetch-engine.mjs darwin x64 ;;
+            Windows) node desktop/fetch-engine.mjs win32 x64 ;;
+            Linux)   node desktop/fetch-engine.mjs linux x64 ;;
+          esac
+      - name: 打包
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --publish ${{ startsWith(github.ref, 'refs/tags/v') && 'always' || 'never' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gridbot-${{ matrix.os }}
+          path: |
+            release/*.dmg
+            release/*.exe
+            release/*.AppImage
+          if-no-files-found: error

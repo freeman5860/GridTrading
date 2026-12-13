@@ -55,6 +55,15 @@ const q = (symbol: string, price: number, extra: Partial<Quote> = {}): Quote => 
 afterEach(() => vi.restoreAllMocks());
 
 describe("提取结果解析", () => {
+  it("triggered / missing 写成字符串时转成数组（Qwen3.8 MLX 版实际输出）", () => {
+    const x = extractionSchema.parse({ symbol: "hk00700", basePrice: 432.389, triggered: "down25", missing: "网格间距不统一", grid: { lower: "-25%", upper: "+100%", step: null, size: 100 } });
+    expect(x.triggered).toEqual(["down25"]);
+    expect(x.missing).toEqual(["网格间距不统一"]);
+    expect(x.grid?.lower).toBeUndefined(); // 百分比不是价格，忽略
+    expect(extractionSchema.parse({ triggered: "down15, down25" }).triggered).toEqual(["down15", "down25"]);
+    expect(extractionSchema.parse({ triggered: "" }).triggered).toBeNull();
+  });
+
   it("容错解析模型输出中的 JSON", () => {
     expect(parseJsonObject('{"a":1}')).toEqual({ a: 1 });
     expect(parseJsonObject('好的，结果如下：\n```json\n{"a": {"b": 2}}\n```')).toEqual({ a: { b: 2 } });

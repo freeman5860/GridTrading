@@ -1,0 +1,42 @@
+# 桌面端打包配置：npm run dist:mac / dist:win / dist:linux，产物在 release/
+appId: io.github.gridbot
+productName: gridbot
+copyright: Copyright © gridbot contributors
+directories:
+  output: release
+  buildResources: desktop/assets
+files:
+  - package.json
+  - dist/**/*
+  - "!dist/**/*.map"
+  - web/**/*
+  - docs/rules.md
+  - desktop/main.js
+  - desktop/assets/**/*
+icon: desktop/assets/icon.png
+# 内置推理引擎（llama.cpp），按目标平台和架构打包；先运行 node desktop/fetch-engine.mjs <平台> <架构>
+extraResources:
+  - from: desktop/engine/${platform}-${arch}
+    to: engine
+mac:
+  category: public.app-category.finance
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  # 没有 Apple 开发者证书时不签名；首次打开需在"系统设置 → 隐私与安全性"中允许
+  identity: null
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: gridbot
+linux:
+  category: Finance
+  target: [AppImage]
+# 推送 v* 标签时由 .github/workflows/desktop.yml 上传到 GitHub Releases（草稿）
+publish:
+  provider: github
+  releaseType: draft

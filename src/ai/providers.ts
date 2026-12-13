@@ -1,12 +1,13 @@
-// 多模型适配：Claude / ChatGPT（含任意 OpenAI 兼容服务）/ Gemini 统一成同一种流式接口。
+// 多模型适配：Claude / ChatGPT（含任意 OpenAI 兼容服务）/ Gemini / 桌面端内置的 Qwen4 统一成同一种流式接口。
 // 所有连接参数都显式传入，不让 SDK 自行读取环境变量，行为只由配置文件决定。
 
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import { GoogleGenAI } from "@google/genai";
 import { setTimeout as sleep } from "node:timers/promises";
+import { getBuiltinRuntime } from "../local/builtin.js";
 
-export type ProviderId = "claude" | "openai" | "gemini" | "local";
+export type ProviderId = "builtin" | "claude" | "openai" | "gemini" | "local";
 
 export interface AIConfig {
   provider: ProviderId;
@@ -48,6 +49,12 @@ export const PROVIDER_INFO: Record<
   ProviderId,
   { name: string; defaultModel: string; baseURL: string }
 > = {
+  // 桌面端内置：llama.cpp 在本机运行 Qwen4-35B-A3B，model 为量化版本（如 UD-Q4_K_XL），不填时用已下载的版本
+  builtin: {
+    name: "内置 Qwen4（本机运行）",
+    defaultModel: "Qwen4-35B-A3B",
+    baseURL: "",
+  },
   claude: {
     name: "Claude",
     defaultModel: "claude-opus-5-5",
@@ -75,6 +82,7 @@ export function createAIClient(cfg: AIConfig): AIClient {
   const info = PROVIDER_INFO[cfg.provider];
   const model = cfg.model || info.defaultModel;
   const baseURL = cfg.baseURL || info.baseURL;
+  if (cfg.provider === "builtin") return { provider: "builtin", model: cfg.model || info.defaultModel, stream: builtinStream(cfg) };
   const keyOptional = cfg.provider === "local" || (cfg.provider === "claude" && cfg.authToken);
   if (!cfg.apiKey && !keyOptional) {
     throw new AIError(`未配置 ${info.name} 的 API Key（配置文件 ai.apiKey）`);
@@ -301,6 +309,8 @@ function openaiStream(cfg: AIConfig, model: string, baseURL: string) {
         // 本地推理模型（Qwen3.8 等）：按任务传思考深度，提取信息用 low 可以快很多（Ollama / vLLM 支持，不支持的服务会忽略）。
         // Qwen3.8 只有 low / medium / xhigh 三档，Ollama 不把 high 当作更深的思考，所以 high 按 medium（模型默认档）传
         ...(cfg.provider === "local" && req.effort ? { reasoning_effort: req.effort === "high" ? "medium" : req.effort } : {}),
+        // 内置 Qwen4：思考深度只有 off / low / high / xhigh，medium 按模型默认的 high 传；llama.cpp 通过对话模板参数生效
+        ...(cfg.provider === "builtin" && req.effort ? qwen4Effort(req.effort) : {}),
         ...(req.json ? { response_format: { type: "json_object" as const } } : {}),
         messages: [
           { role: "system", content: req.system },
@@ -327,6 +337,33 @@ function openaiStream(cfg: AIConfig, model: string, baseURL: string) {
       throw new AIError("回答过长被截断，请缩小问题范围后重试");
     if (finish === "content_filter")
       throw new AIError("模型拒绝了该请求，请调整描述后重试");
+  };
+}
+
+// ---------------- 内置 Qwen4（llama.cpp） ----------------
+
+export function qwen4Effort(effort: NonNullable<ChatRequest["effort"]>) {
+  const level = effort === "low" ? ("low" as const) : ("high" as const);
+  return { reasoning_effort: level, chat_template_kwargs: { reasoning_effort: level } };
+}
+
+function builtinStream(cfg: AIConfig) {
+  return async function* (req: ChatRequest): AsyncGenerator<StreamEvent> {
+    const runtime = getBuiltinRuntime();
+    if (!runtime) throw new AIError("内置模型只能在 gridbot 桌面端中使用；命令行请改用 provider: local（Ollama 等）或云端模型");
+    let lease;
+    try {
+      lease = await runtime.acquire(cfg.model, req.signal);
+    } catch (e) {
+      if (req.signal?.aborted) throw e;
+      throw new AIError(`内置模型无法使用：${(e as Error).message}`);
+    }
+    try {
+      const { endpoint } = lease;
+      yield* openaiStream({ ...cfg, apiKey: endpoint.apiKey }, endpoint.model, endpoint.baseURL)(req);
+    } finally {
+      lease.release();
+    }
   };
 }
 
