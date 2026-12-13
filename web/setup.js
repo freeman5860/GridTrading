@@ -64,36 +64,11 @@ const CHANNELS = {
   },
 };
 
+// AI 设置只提供桌面端内置的 Qwen4（其他服务商仍可以直接写在配置文件里，命令行使用）
 const AI_UI = {
   builtin: {
-    label: "内置 Qwen4（推荐）",
+    label: "内置 Qwen4",
     desc: "在本机运行 Qwen4-35B-A3B：免费、数据不出本机，首次需下载 24–37 GB",
-  },
-  claude: {
-    label: "Claude",
-    desc: "Anthropic，识图和分析能力强",
-    keyHint: "在 console.anthropic.com 创建 API Key；推荐填 ${ANTHROPIC_API_KEY}，从环境变量读取",
-    baseHint: "可选：使用代理时填写",
-  },
-  openai: {
-    label: "ChatGPT / 兼容服务",
-    desc: "OpenAI，或 DeepSeek、通义千问、Kimi 等",
-    keyHint: "在 platform.openai.com 创建；兼容服务填对应平台的 Key。推荐填 ${OPENAI_API_KEY}",
-    baseHint: "使用兼容服务时填写，如 DeepSeek：https://api.deepseek.com；通义千问：https://dashscope.aliyuncs.com/compatible-mode/v1；Kimi：https://api.moonshot.cn/v1",
-    modelHint: "使用兼容服务时必须填写该平台的模型名",
-  },
-  gemini: {
-    label: "Gemini",
-    desc: "Google",
-    keyHint: "在 aistudio.google.com 获取 API Key；推荐填 ${GEMINI_API_KEY}",
-    baseHint: "可选：使用代理时填写",
-  },
-  local: {
-    label: "本地模型",
-    desc: "Ollama / LM Studio / vLLM，如 Qwen 3.8，免费、数据不出本机",
-    keyHint: "一般不需要",
-    baseHint: "Ollama 默认 http://127.0.0.1:11434/v1；LM Studio 为 :1234/v1；vLLM 为 :8000/v1",
-    modelHint: "从本机已安装的模型中选择；推荐 Qwen3.8 27B：Apple Silicon 用 qwen3.8:27b-mlx（快很多），其他平台用 qwen3.8:27b；约 18 GB，需要 24 GB 以上内存，支持识别截图",
   },
 };
 
@@ -588,25 +563,18 @@ function webhookCard(w, i, st, redraw) {
 
 function renderAI() {
   const saved = data.ai;
-  const st = { provider: saved?.provider ?? null };
-  const loadFields = (p) => {
-    const same = saved && saved.provider === p;
-    Object.assign(st, {
-      provider: p,
-      model: same ? saved.model : undefined,
-      baseURL: same ? saved.baseURL : undefined,
-      emailComment: same ? saved.emailComment : (st.emailComment ?? false),
-      review: same ? saved.review !== false : (st.review ?? true),
-      apiKey: undefined,
-      authToken: undefined,
-      keyView: same ? saved.apiKey : undefined,
-      tokenView: same ? saved.authToken : undefined,
-    });
+  // 配置文件里是其他服务商（命令行写的）时，默认选内置 Qwen4，保存后替换
+  const other = saved && !AI_UI[saved.provider] ? saved : null;
+  const same = saved?.provider === "builtin";
+  const st = {
+    provider: saved ? "builtin" : null,
+    model: same ? saved.model : undefined,
+    emailComment: saved ? !!saved.emailComment : false,
+    review: saved ? saved.review !== false : true,
   };
-  loadFields(st.provider);
 
   const box = h("div", { class: "stack" });
-  const draw = () => box.replaceChildren(...aiFields(st, loadFields, draw));
+  const draw = () => box.replaceChildren(...aiFields(st, other, draw));
   draw();
 
   return h(
@@ -618,9 +586,7 @@ function renderAI() {
     stepFooter({
       save: () =>
         api("/api/setup/ai", {
-          ai: st.provider
-            ? { provider: st.provider, apiKey: st.apiKey, authToken: st.authToken, model: st.model, baseURL: st.baseURL, emailComment: st.emailComment, review: st.review }
-            : null,
+          ai: st.provider ? { provider: "builtin", model: st.model, emailComment: st.emailComment, review: st.review } : null,
         }),
       back: "notify",
       next: "done",
@@ -637,7 +603,7 @@ function renderAI() {
   );
 }
 
-function aiFields(st, loadFields, redraw) {
+function aiFields(st, other, redraw) {
   const choices = h(
     "div",
     { class: "choices" },
@@ -649,7 +615,7 @@ function aiFields(st, loadFields, redraw) {
           class: `choice ${st.provider === id ? "selected" : ""}`,
           "aria-pressed": String(st.provider === id),
           onclick: () => {
-            loadFields(id);
+            st.provider = id;
             redraw();
           },
         },
@@ -658,41 +624,21 @@ function aiFields(st, loadFields, redraw) {
       ),
     ),
   );
-  if (!st.provider) return [choices];
-
-  const ui = AI_UI[st.provider];
-  const info = data.providers[st.provider];
+  const notice =
+    other &&
+    h(
+      "div",
+      { class: "banner" },
+      `配置文件当前使用 ${data.providers[other.provider]?.name ?? other.provider}${other.model ? ` · ${other.model}` : ""}。保存后改为${st.provider ? "内置 Qwen4" : "不使用 AI"}；点「跳过」保持不变。`,
+    );
+  if (!st.provider) return [choices, notice].filter(Boolean);
   const reviewChecks = h(
     "div",
     { class: "checks" },
     checkbox(st, "review", "交易信号先由 AI 决策（执行 / 减量 / 暂缓），结论随提醒发送；暂缓的档位每个交易日重新决策"),
-    checkbox(st, "emailComment", st.provider === "builtin" ? "提醒中附带 AI 点评（每次提醒多调用一次模型）" : "提醒中附带 AI 点评（每次提醒调用一次 AI，可能产生费用）"),
+    checkbox(st, "emailComment", "提醒中附带 AI 点评（每次提醒多调用一次模型）"),
   );
-  if (st.provider === "builtin") return [choices, builtinPanel(st), reviewChecks];
-
-  const fields = [
-    secretInput(st, "apiKey", st.keyView, {
-      label: st.provider === "local" ? "API Key（可选）" : "API Key",
-      hint: ui.keyHint,
-      placeholder: st.provider === "local" ? "一般不需要" : undefined,
-    }),
-    st.provider === "local"
-      ? localModelField(st, info, ui)
-      : field("模型", input(st, "model", { placeholder: info.defaultModel }), ui.modelHint ?? `留空使用默认模型 ${info.defaultModel}`),
-    field("API 地址", input(st, "baseURL", { placeholder: info.baseURL }), ui.baseHint),
-  ];
-  const more = [];
-  if (st.provider === "claude") {
-    more.push(
-      h(
-        "details",
-        { class: "more", open: !!st.tokenView?.set },
-        h("summary", {}, "高级：代理网关"),
-        h("div", { class: "form-grid" }, secretInput(st, "authToken", st.tokenView, { label: "Bearer Token（可代替 API Key）", hint: "仅在代理网关要求 Bearer 认证时填写" })),
-      ),
-    );
-  }
-  return [choices, h("div", { class: "form-grid" }, fields), ...more, reviewChecks];
+  return [choices, notice, builtinPanel(st), reviewChecks].filter(Boolean);
 }
 
 // ---------------- 内置模型（桌面端） ----------------
@@ -888,40 +834,6 @@ function builtinPanel(st) {
 
   refresh();
   return box;
-}
-
-/** 本地模型：列出本机服务上已安装的模型供选择，也可以手动填写 */
-function localModelField(st, info, ui) {
-  const listId = "local-models";
-  const el = input(st, "model", { placeholder: info.defaultModel, list: listId, autocomplete: "off" });
-  const datalist = h("datalist", { id: listId });
-  const status = h("span", { class: "hint" }, "正在读取本机模型列表…");
-  const refresh = h("button", { type: "button", class: "btn small" }, "刷新");
-  async function load() {
-    status.className = "hint";
-    status.textContent = "正在读取本机模型列表…";
-    try {
-      const r = await api(`/api/setup/local-models?baseURL=${encodeURIComponent(st.baseURL ?? "")}`);
-      if (!r.ok) {
-        status.className = "hint warn";
-        status.textContent = `⚠ ${r.error}`;
-        return;
-      }
-      datalist.replaceChildren(...r.models.map((m) => h("option", { value: m })));
-      status.className = "hint ok";
-      status.textContent = r.models.length ? `✓ 已连接，本机有 ${r.models.length} 个模型：${r.models.join("、")}（点输入框可选择）` : "已连接，但还没有下载任何模型";
-      if (!st.model && r.models.includes("qwen3.8:27b")) {
-        st.model = "qwen3.8:27b";
-        el.value = st.model;
-      }
-    } catch (e) {
-      status.className = "hint warn";
-      status.textContent = `⚠ ${e.message}`;
-    }
-  }
-  refresh.addEventListener("click", load);
-  load();
-  return h("label", { class: "field" }, h("span", { class: "field-label" }, "模型"), h("div", { class: "input-row" }, el, refresh), datalist, status, h("span", { class: "hint" }, ui.modelHint));
 }
 
 // ---------------- 完成 ----------------
